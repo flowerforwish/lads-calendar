@@ -44,6 +44,7 @@ button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .ev.pv{background:#ffe3ea !important;color:#b3294f;font-weight:700;text-decoration:none}
 a.ev.pv{cursor:pointer}
 .more{font-size:10px;color:var(--sub);margin-top:2px}
+.ev.evt{background:#fff !important;border:1.5px dashed #d9608a;color:#b3294f;font-weight:700}
 @media(max-width:640px){.cell{min-height:58px}.ev{font-size:0;height:7px;padding:0;border-radius:4px}.more{font-size:9px}}
 .side h3{margin:0 0 6px;font-size:14px;color:var(--accent)}
 .side section{margin-bottom:14px}
@@ -68,6 +69,7 @@ a.pvb.s{background:#f1ecfa;color:var(--accent)}
 .md{aspect-ratio:1;font-size:9px;display:flex;align-items:center;justify-content:center;border-radius:3px;color:var(--ink);position:relative}
 .md.today{outline:2px solid var(--today);z-index:1}
 .md.pv::after{content:"";position:absolute;right:1px;top:1px;width:4px;height:4px;border-radius:50%;background:#e53935}
+.md.evt::before{content:"";position:absolute;left:1px;top:1px;width:4px;height:4px;border-radius:50%;background:#7b5ea7}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
 th{color:var(--sub);font-weight:700;position:sticky;top:0;background:#fff}
@@ -199,7 +201,7 @@ function fmtFull(s){var d=parse(s);return d.getFullYear()+"/"+(d.getMonth()+1)+"
 function daysBetween(a,b){return Math.round((parse(b)-parse(a))/86400000)}
 
 /* ============ 狀態 ============ */
-var state={view:"month",y:0,m:0,sel:null,base:EMBEDDED.pools.slice(),pvs:(EMBEDDED.pvs||[]).slice(),updated:EMBEDDED.updated,source:"內建資料",
+var state={view:"month",y:0,m:0,sel:null,base:EMBEDDED.pools.slice(),pvs:(EMBEDDED.pvs||[]).slice(),events:[],updated:EMBEDDED.updated,source:"內建資料",
   show:{新卡:true,復刻:true,預測:true,其他PV:true},kinds:{混池:true,月卡:true,日卡:true,生日:true,自選:true,劇情:true}};
 var T=todayStr();
 (function(){var d=new Date();state.y=d.getFullYear();state.m=d.getMonth();state.sel=T;
@@ -222,7 +224,7 @@ function applyData(j){
   (EMBEDDED.pvs||[]).forEach(function(e){
     if(!pvs.some(function(p){return p.id===e.id||p.url===e.url})) pvs.push(e);
   });
-  state.base=pools;state.pvs=pvs;
+  state.base=pools;state.pvs=pvs;state.events=Array.isArray(j.events)?j.events.slice():[];
 }
 function extras(){if(!ADMIN)return [];try{return JSON.parse(localStorage.getItem(EXTRA_KEY)||"[]")}catch(e){return []}}
 function saveExtras(a){try{localStorage.setItem(EXTRA_KEY,JSON.stringify(a))}catch(e){}}
@@ -271,6 +273,26 @@ function allVids(){
   return state.pvs.filter(function(v){return v&&v.date&&/^https?:\/\//i.test(v.url||"")});
 }
 function vidsOn(day){return allVids().filter(function(v){return v.date===day})}
+/* ============ 週年慶預估事件（pools.json 的 events；預測，過期自動消失） ============ */
+function evtList(){
+  if(!state.show.預測) return [];
+  return (state.events||[]).filter(function(e){
+    if(!e||!e.date||e.date<T) return false;                    // 預估日已過：不顯示
+    if(e.type==="pv"&&e.anchor&&state.base.some(function(p){    // 週年混池的真實 PV 已出現：以官方為準
+      return !p.pred&&p.kind==="混池"&&!p.rerun&&p.pv&&Math.abs(daysBetween(p.start,e.anchor))<=3})) return false;
+    return true;
+  });
+}
+function evtsOn(day){return evtList().filter(function(e){return e.date===day})}
+function evtLabel(e){return e.name+(e.time?" "+e.time:"")}
+function evtTip(e){return e.name+"（預估 "+md(e.date)+(e.time?" "+e.time:"")+"，範圍 "+md(e.dateFrom||e.date)+"–"+md(e.dateTo||e.date)+"，把握度"+(e.conf||"低")+"，非官方）"}
+function evtItem(e){
+  var d=el("div","item");d.appendChild(el("span","sw pred"));
+  var b=el("div","bd"),l=el("div");l.appendChild(el("b",null,"🎉 "+e.name));l.appendChild(el("span","tag pred","預測"));l.appendChild(el("span","tag","把握度"+(e.conf||"低")));b.appendChild(l);
+  b.appendChild(el("div","muted",fmtFull(e.date)+(e.time?"　"+e.time:"")+"　範圍 "+md(e.dateFrom||e.date)+"–"+md(e.dateTo||e.date)));
+  var basis=(e.note||"").split("｜")[1];if(basis)b.appendChild(el("div","muted",basis));
+  d.appendChild(b);return d;
+}
 function shortTitle(t){
   t=(t||"").replace(/^[^\u4e00-\u9fffA-Za-z0-9「《]+/,"").replace(/\s+/g," ");
   return t.length>14?t.slice(0,14)+"…":t;
@@ -318,7 +340,7 @@ function renderFilters(){
   [["新卡","新卡"],["復刻","↻復刻"],["預測","預測"],["其他PV","其他PV"]].forEach(function(x){
     var c=el("span","chip ghost"+(state.show[x[0]]?"":" off"),x[1]);
     c.onclick=function(){state.show[x[0]]=!state.show[x[0]];render()};f.appendChild(c)});
-  f.appendChild(el("span","muted","　▶＝PV 首播日（點粉紅條開影片；同日多支請點右側面板）　橘色＝劇情／免費五星活動　粉框＝今天　虛線＝預測"));
+  f.appendChild(el("span","muted","　▶＝PV 首播日（點粉紅條開影片；同日多支請點右側面板）　橘色＝劇情／免費五星活動　粉框＝今天　虛線＝預測　🎉＝週年慶預估事件"));
 }
 
 function renderMonth(list){
@@ -343,7 +365,9 @@ function renderMonth(list){
       }else{e=el("span","ev pv","▶ PV ×"+n);e.title="同日有 "+n+" 支 PV，點選後在右側面板開啟"}
       c.appendChild(e);
     }
-    var room=3-(n?1:0);
+    var ev=evtsOn(s);
+    if(ev.length){var ee=el("span","ev evt","🎉 "+evtLabel(ev[0])+(ev.length>1?" ＋"+(ev.length-1):""));ee.title=ev.map(evtTip).join("\n");c.appendChild(ee)}
+    var room=3-(n?1:0)-(ev.length?1:0);
     act.slice(0,room).forEach(function(p){
       var e=el("span","ev"+(p.pred?" pred":""),label(p));e.style.background=bg(p);e.title=p.name+"　"+md(p.start)+"–"+md(p.end);c.appendChild(e)});
     if(act.length>room) c.appendChild(el("div","more","+"+(act.length-room)));
@@ -363,7 +387,7 @@ function renderYear(list){
     var n=new Date(state.y,m+1,0).getDate();
     for(var d=1;d<=n;d++){
       var s=state.y+"-"+pad(m+1)+"-"+pad(d);var act=onDay(list,s);
-      var c=el("div","md"+(s===T?" today":"")+((pvOn(list,s).length||vidsOn(s).length)?" pv":""),String(d));
+      var c=el("div","md"+(s===T?" today":"")+((pvOn(list,s).length||vidsOn(s).length)?" pv":"")+(evtsOn(s).length?" evt":""),String(d));
       if(act.length){c.style.background=bg(act[0]);if(act[0].pred)c.style.outline="1px dashed #8d86a3"}
       g.appendChild(c)}
     box.appendChild(g);
@@ -438,6 +462,13 @@ function renderSide(list){
   var sec2=el("section");sec2.appendChild(el("h3",null,"接下來"));
   if(!up.length) sec2.appendChild(el("div","muted","資料中沒有後續排期"));
   up.forEach(function(p){sec2.appendChild(item(p))});s.appendChild(sec2);
+  var ue=evtList();
+  if(ue.length){
+    var secE=el("section");secE.appendChild(el("h3",null,"🎉 週年慶預估（非官方）"));
+    ue.forEach(function(e){secE.appendChild(evtItem(e))});
+    secE.appendChild(el("div","muted","依前兩年的週年慶時間推算；官方公布後以實際為準，預估日一過自動消失。"));
+    s.appendChild(secE);
+  }
 
   var evs=all.filter(function(p){return p.pv&&!p.pred}).map(function(p){return {d:p.pv,t:p.pvTime||"",p:p}})
     .concat(allVids().map(function(v){return {d:v.date,t:v.time||"",v:v}}));
@@ -452,6 +483,7 @@ function renderSide(list){
   var sec4=el("section");sec4.appendChild(el("h3",null,"選取日　"+fmtFull(state.sel)));
   var sel=onDay(all,state.sel);if(!sel.length)sec4.appendChild(el("div","muted","這天沒有限定五星池"));
   sel.forEach(function(p){sec4.appendChild(item(p,true))});
+  evtsOn(state.sel).forEach(function(e){sec4.appendChild(evtItem(e))});
   pvOn(all,state.sel).forEach(function(p){sec4.appendChild(pvRow("▶ PV 首播"+(p.pvTime?" "+p.pvTime:"")+"：",p))});
   vidsOn(state.sel).forEach(function(v){sec4.appendChild(vidRow("▶ "+(v.time?v.time+" ":"")+"["+(v.cat||"其他")+"] ",v))});
   s.appendChild(sec4);
