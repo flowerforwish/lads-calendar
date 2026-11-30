@@ -416,7 +416,63 @@ def predict(pools, today, horizon=100, min_p=0.25):
     if far: skipped.append(f"另有 {far} 個「去年同日」位置距今超過 {ANNUAL_MAX_DAYS} 天，把握度不穩，先留空")
     return preds, skipped
 
-def report(preds, skipped, today):
+# ---------------- 週年慶事件（官宣／前瞻直播／PV／更新指南／預下載） ----------------
+# 時間點相對「週年混池開池日 A」推算。PV 的天數取自 pools.json 歷年週年混池的實際 PV 日期；
+# 其餘四項只有 2025 年一次實際紀錄，把握度標「中低／中」。事件輸出到 pools.json 的 events（不混進卡池預測）。
+ANNIV_FIXED = [
+    dict(key="announce", name="週年版本與直播官宣", off=-8, time=None, spread=1, conf="中低",
+         base="2025 年 12/23 官宣 5.0 版本與前瞻直播日期（只有一次紀錄）"),
+    dict(key="live", name="前瞻直播", off=-5, time="19:30", spread=1, conf="中低",
+         base="2025 年 12/26 19:35（台服 YouTube；只有一次紀錄，前年的直播時間沒查到）"),
+    dict(key="guide", name="更新指南", off=-2, time=None, spread=1, conf="中",
+         base="2025 年 12/29 發布更新指南（只有一次紀錄）"),
+    dict(key="predl", name="預下載開啟", off=-1, time=None, spread=1, conf="中",
+         base="2025 年 12/30 開啟預下載（只有一次紀錄）"),
+]
+ANNIV_RETIRE_RE = {"guide": re.compile(r"更新指南"), "predl": re.compile(r"預下載")}
+
+def is_anniv_pool(p):
+    d = D(p["start"])
+    return p["kind"] == "混池" and not p["rerun"] and d.month == 12 and d.day == 31
+
+def anniv_anchor(real, preds, today):
+    """還沒到的下一個 12/31 週年混池開池日；優先用真實資料，沒有才用預測。回傳 (日期, 是否真實)。"""
+    for src, is_real in ((real, True), (preds, False)):
+        c = [D(p["start"]) for p in src if is_anniv_pool(p) and D(p["start"]) >= today]
+        if c: return min(c), is_real
+    return None, False
+
+def anniv_events(pools, preds, today, pvs=None, horizon=60):
+    real = [p for p in pools if not p.get("pred")]
+    A, is_real = anniv_anchor(real, preds, today)
+    if A is None or (A - today).days > horizon: return [], []
+    notes = []
+    past = sorted([p for p in real if is_anniv_pool(p) and p.get("pv") and D(p["start"]) < A], key=lambda p: p["start"])
+    items = list(ANNIV_FIXED)
+    if past:
+        offs = [(D(p["start"]) - D(p["pv"])).days for p in past]
+        t = next((p.get("pvTime") for p in reversed(past) if p.get("pvTime")), None)
+        items.append(dict(key="pv", name="週年混池 PV", off=-offs[-1], time=("約 " + t[:2] + ":00") if t else None,
+                          spread=1 + (max(offs) - min(offs)), conf="中低",
+                          base="歷年週年混池 PV：" + "、".join(f"{p['pv'][5:]}{(' ' + p['pvTime']) if p.get('pvTime') else ''}（開池前 {o} 天）" for p, o in zip(past, offs))))
+    out = []
+    for it in items:
+        c = A + timedelta(days=it["off"])
+        if c < today:
+            notes.append(f"週年慶事件「{it['name']}」預估日 {c:%m/%d} 已過，不再預測"); continue
+        if it["key"] == "pv" and any(is_anniv_pool(p) and D(p["start"]) == A and p.get("pv") for p in real):
+            notes.append("週年混池 PV 已出現在真實資料，預測退場"); continue
+        rx = ANNIV_RETIRE_RE.get(it["key"])
+        if rx and pvs and any(rx.search(v.get("title", "")) and abs((D(v["date"]) - c).days) <= 2 for v in pvs if v.get("date")):
+            notes.append(f"「{it['name']}」已有官方影片，預測退場"); continue
+        lo, hi = c - timedelta(days=it["spread"]), c + timedelta(days=it["spread"])
+        out.append(dict(id=f"evt-{A.year}-{it['key']}", name=it["name"], type=it["key"], pred=True, date=c.isoformat(),
+                        dateFrom=max(lo, today).isoformat(), dateTo=hi.isoformat(), time=it["time"], conf=it["conf"], anchor=A.isoformat(),
+                        note=f"預測｜{it['base']}｜以週年混池開池日 {A:%m/%d}（{'官方資料' if is_real else '預測'}）往前推 {-it['off']} 天｜非官方排期"))
+    out.sort(key=lambda e: (e["date"], e["type"]))
+    return out, notes
+
+def report(preds, skipped, today, events=None):
     L = ["## 卡池預測（規則式，非官方排期）", "", f"- 資料基準日 {today}；預測 {len(preds)} 檔", "",
          "| 預計開池 | 範圍 | 池 | 把握度 | 依據 |", "|---|---|---|---|---|"]
     for p in preds:
@@ -424,6 +480,10 @@ def report(preds, skipped, today):
         L.append(f"| {p['start'][5:]}～{p['end'][5:]} | {p['predFrom'][5:]}～{p['predTo'][5:]} | {nm} | {p['conf']}{'' if p['p'] is None else ' ' + format(p['p'], '.2f')} | {p['note'].split('｜',2)[-1][:150]} |")
     if not preds: L.append("| （沒有） | | | | |")
     if skipped: L += ["", "### 未納入或略過", ""] + [f"- {s}" for s in skipped]
+    if events:
+        L += ["", "### 週年慶事件（預估，非官方）", "", "| 預估日 | 範圍 | 事件 | 把握度 | 依據 |", "|---|---|---|---|---|"]
+        for e in events:
+            L.append(f"| {e['date'][5:]}{(' ' + e['time']) if e.get('time') else ''} | {e['dateFrom'][5:]}～{e['dateTo'][5:]} | {e['name']} | {e['conf']} | {e['note'].split('｜')[1][:90]} |")
     L += ["", "> 把握度是依歷史規律與回測估的，不是機率保證；官方通常只提前約 3 天公布。", ""]
     return "\n".join(L)
 
@@ -436,17 +496,21 @@ def main():
     data = json.load(open(a.pools, encoding="utf-8"))
     pools = data["pools"]
     preds, skipped = predict(pools, today, a.horizon, a.min_p)
-    md = report(preds, skipped, today); print(md)
+    events, enotes = anniv_events(pools, preds, today, data.get("pvs"))
+    skipped = skipped + enotes
+    md = report(preds, skipped, today, events); print(md)
     sp = os.environ.get("GITHUB_STEP_SUMMARY")
     if sp and not a.dry: open(sp, "a", encoding="utf-8").write(md)
     old_preds = sorted([p for p in pools if p.get("pred")], key=lambda p: p["id"])
-    if json.dumps(old_preds, ensure_ascii=False, sort_keys=True) == json.dumps(sorted(preds, key=lambda p: p["id"]), ensure_ascii=False, sort_keys=True):
+    dump = lambda x: json.dumps(x, ensure_ascii=False, sort_keys=True)
+    if dump(old_preds) == dump(sorted(preds, key=lambda p: p["id"])) and dump(data.get("events", [])) == dump(events):
         print("預測無變更"); return
     if a.dry: print("（--dry：不寫檔）"); return
     data["pools"] = sorted([p for p in pools if not p.get("pred")] + preds, key=lambda p: (p["start"], p["rerun"], p["name"]))
+    data["events"] = events
     data["updated"] = today.isoformat()
     json.dump(data, open(a.pools, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print(f"已更新 {a.pools} 的預測（{len(preds)} 檔）")
+    print(f"已更新 {a.pools} 的預測（{len(preds)} 檔、週年慶事件 {len(events)} 個）")
 
 if __name__ == "__main__":
     try: main()
