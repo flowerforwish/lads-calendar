@@ -98,6 +98,7 @@ def annual_slots(ctx, today, horizon):
     return sorted(kept, key=lambda s: s["start"])
 
 ANNUAL_MODE = "regime"   # "regime"（看最近幾檔對不對得上去年）或 "trailing"（近一年命中率）；由回測的 Brier 分數決定
+ANNUAL_MAX_DAYS = 45   # 「去年同日」規則只預測未來 45 天內；更遠的把握度不穩，留空（週年混池 12/31 另計）
 REGIME_K = 3      # 年度檔期規則：看「最近 K 檔新日卡／月卡／混池」有幾檔和去年同日對得上（連續對得上＝照去年排；對不上＝這段時間沒在照去年排）
 HALF_LIFE = 120   # 天：越近的命中／落空權重越大（回測用 Brier 分數選出，見 backtest.py --halflife）
 
@@ -125,7 +126,8 @@ def annual_precision(pools_all, today, lookback=365, half_life=None):
 def annual_regime(pools_all, today, k=None):
     """最近 k 檔新日卡／月卡／混池，有幾檔「去年同日（±3 天）也有同類新池」。回傳 (對得上, 檔數)。"""
     k = REGIME_K if k is None else k
-    real = [p for p in pools_all if not p.get("pred") and p["kind"] in NEWKINDS and not p["rerun"] and D(p["start"]) <= today]
+    # 已公布但還沒開池的新池也算（官方一公布就知道有沒有照去年排，不必等它開池）
+    real = [p for p in pools_all if not p.get("pred") and p["kind"] in NEWKINDS and not p["rerun"]]
     real.sort(key=lambda p: p["start"])
     if not real: return 0, 0
     first = D(real[0]["start"]); allnew = real
@@ -277,6 +279,7 @@ def predict(pools, today, horizon=100, min_p=0.25):
     ctx.last_real_end = max((p["end"] for p in ctx.main), default=today.isoformat())
     end_day = today + timedelta(days=horizon)
     preds, skipped = [], []
+    far = 0
 
     # 已確定（含進行中、已公告）的新池 = 占用檔期
     occupied = [(D(p["start"]), D(p["end"]), p["kind"], 1.0, p["name"]) for p in ctx.new if D(p["end"]) >= today]
@@ -288,6 +291,9 @@ def predict(pools, today, horizon=100, min_p=0.25):
     regime = annual_regime(pools, today)
     accepted = []
     for s in slots:
+        is_anniv = s["kind"] == "混池" and s["start"].month == 12 and s["start"].day == 31
+        if (s["start"] - today).days > ANNUAL_MAX_DAYS and not is_anniv:
+            far += 1; continue
         p, why = p_annual(s, prec, regime)
         # 規則 D：已被現實占掉（同類新池在 [目標-30, 目標+14] 內已開）或和已確定的新池重疊
         real_near = [q for q in ctx.new if q["kind"] == s["kind"] and -30 <= (D(q["start"]) - s["start"]).days <= 14 and D(q["start"]) <= today + timedelta(days=60)]
@@ -407,6 +413,7 @@ def predict(pools, today, horizon=100, min_p=0.25):
                           pv=None, pvTime=None, pred=True, conf="日期未定", p=None, rule="K", predFrom=w0.isoformat(), predTo=w1.isoformat(), note=note,
                           id=f"pred-{k['name']}-劇情"))
     preds.sort(key=lambda p: (p["start"], p["rerun"]))
+    if far: skipped.append(f"另有 {far} 個「去年同日」位置距今超過 {ANNUAL_MAX_DAYS} 天，把握度不穩，先留空")
     return preds, skipped
 
 def report(preds, skipped, today):
