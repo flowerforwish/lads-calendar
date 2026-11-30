@@ -7,6 +7,7 @@ predict.py — 戀與深空卡池「規則式」預測（只改 pools.json 裡 p
   規則 B 附掛復刻   ：新日卡／新月卡／新混池收尾時，常搭配一檔 7 天的月卡復刻；復刻對象照「原池順序」，且受「原池→復刻間隔」限制
   規則 C 角色輪序   ：日卡角色照 祁→沈→黎→秦→夏 輪；月卡取「最久沒當月卡的角色」（近 8 次命中 7 次）
   規則 D 互斥       ：新池不會和另一檔新池重疊（歷史上沒發生過）；已被現實資料「占掉」的年度檔期不再預測
+                      混池復刻（8 天、獨立 PV）同樣占主檔期：接續預測要從復刻結束後算起；月卡／日卡復刻可疊在別的池上；分線免費五星、簽到、聯動不占
   已知但未定日期    ：官方只說「11 月更新」之類的，放在 KNOWN_UNDATED，以區間中點畫一條虛線，並註明日期未定
 不處理（把握度太低，只列在報告裡）：生日池（固定日期，視野內沒有）、跟在月卡／混池後面的日卡／混池復刻、新月卡角色以外的細節
 
@@ -43,6 +44,7 @@ class Ctx:
         self.main = sorted([p for p in self.real if p["kind"] in MAIN], key=lambda p: (p["start"], p["rerun"]))
         self.new = [p for p in self.main if not p["rerun"]]
         self.reruns = [p for p in self.main if p["rerun"]]
+        self.mixrerun = [p for p in self.reruns if p["kind"] == "混池"]     # 混池復刻：占主檔期
         self.story = [p for p in self.real if p["kind"] == "劇情"]
 
 # ---------------- 規則 C：角色輪序 ----------------
@@ -235,8 +237,12 @@ def chain_after_mix(ctx, today, anchor_start=None, use_precision=True, pools_all
     """規則 E：最後一檔真實新池是混池 -> 預測它之後接續的新池（第一檔靠『混池後 7 天內接續』的歷史；第二檔靠『前一檔的種類 → 下一檔種類』的歷史）"""
     if not ctx.new: return []
     last = max(ctx.new, key=lambda p: (p["start"], p["end"]))
-    if last["kind"] != "混池" or D(last["end"]) < today - timedelta(days=7): return []
+    if last["kind"] != "混池": return []
     me = D(last["end"]); gap = median_gap(ctx)
+    rr = [r for r in ctx.mixrerun if D(last["start"]) <= D(r["start"]) <= me + timedelta(days=10)]
+    if rr: me = max(me, max(D(r["end"]) for r in rr))                        # 混池復刻占檔期：從復刻結束後才輪到下一檔
+    if me < today - timedelta(days=7): return []
+    rr_txt = (f"（前面已公布混池復刻「{rr[-1]['name']}」，占到 {me:%m/%d}，所以從它結束後算起）" if rr else "")
     fw, fn, fk = follow_stats(ctx)
     if not fn: return []
     pool = {k: fk.get(k, 0) for k in ("月卡", "日卡")}
@@ -253,7 +259,7 @@ def chain_after_mix(ctx, today, anchor_start=None, use_precision=True, pools_all
     else: p_first = p_within * share
     s1 = max(me + timedelta(days=gap), today + timedelta(days=1)); e1 = s1 + timedelta(days=typical_len(ctx, k1))
     out.append(dict(kind=k1, rerun=False, start=s1, end=e1, p=p_first, joint=p_first, annual=False, chain=1,
-                    why=f"混池結束後 {fw}/{fn} 次在 7 天內接續新池；沒有生日池時接續的是 " + "、".join(f"{k}{v}" for k, v in fk.most_common()) + f"（所以最可能是{k1}，中位數間隔 {gap} 天）" + prec_txt))
+                    why=f"混池結束後 {fw}/{fn} 次在 7 天內接續新池；沒有生日池時接續的是 " + "、".join(f"{k}{v}" for k, v in fk.most_common()) + f"（所以最可能是{k1}，中位數間隔 {gap} 天）" + rr_txt + prec_txt))
     tr = transitions(ctx)[k1]
     cand = {k: tr.get(k, 0) for k in ("日卡", "月卡")}
     if sum(cand.values()) > 0:
@@ -274,6 +280,7 @@ def predict(pools, today, horizon=100, min_p=0.25):
 
     # 已確定（含進行中、已公告）的新池 = 占用檔期
     occupied = [(D(p["start"]), D(p["end"]), p["kind"], 1.0, p["name"]) for p in ctx.new if D(p["end"]) >= today]
+    occupied += [(D(p["start"]), D(p["end"]), "混池復刻", 1.0, p["name"]) for p in ctx.mixrerun if D(p["end"]) >= today]
 
     # 規則 A
     slots = annual_slots(ctx, today, horizon)
@@ -342,6 +349,8 @@ def predict(pools, today, horizon=100, min_p=0.25):
     cur_mix = [p for p in ctx.new if p["kind"] == "混池" and D(p["end"]) >= today]
     if cur_mix and fn:
         me = D(cur_mix[-1]["end"])
+        rr0 = [r for r in ctx.mixrerun if D(cur_mix[-1]["start"]) <= D(r["start"]) <= me + timedelta(days=10)]
+        if rr0: me = max(me, max(D(r["end"]) for r in rr0))
         firsts = sorted([a for a in accepted if not a["rerun"] and a["kind"] in NEWKINDS and a["start"] > me], key=lambda a: a["start"])
         if firsts:
             f0 = firsts[0]

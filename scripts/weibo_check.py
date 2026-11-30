@@ -50,7 +50,9 @@ def s2t(t):
         except Exception: pass
     return (t or "").translate(TBL)
 
-def norm(s): return re.sub(r"[\W_]+", "", s2t(s or ""))
+def norm(s):
+    t = re.sub(r"[\W_]+", "", s2t(s or ""))
+    return t.replace("飼育官", "飼養官")          # 台服寫「飼育官」、簡中轉繁體是「飼養官」，視為同一個
 
 # ---------- 活動時間解析 ----------
 DATE_RE = re.compile(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*(?:更新後|(?:上午|凌晨)?\s*\d{1,2}[:：]\d{2})\s*[~～\-–—至到]+\s*"

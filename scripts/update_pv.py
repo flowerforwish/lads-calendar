@@ -16,7 +16,13 @@ WINDOW_BEFORE, WINDOW_AFTER = 14, 2             # PV 發布日需落在 開池�
 PENDING_LOOKBACK = 14
 EXCLUDE = ("BGM", "小劇場", "概念PV", "印象PV", "聯動", "基準測試", "直播", "前瞻", "科普", "公益", "Shorts")
 
-def norm(s): return re.sub(r"[\W_]+", "", s or "")
+ALIASES = {"飼育官": "飼養官"}                     # 台服官方寫「飼育官」，簡中轉繁體會變成「飼養官」；比對時視為同一個
+NAME_FIX = {"遵命，飼養官": "遵命，飼育官"}         # 池名統一成台服官方寫法（每次執行都會檢查）
+CARD_TITLE = re.compile(r"五星|思念|許願|生日|系列活動|卡池")
+def norm(s):
+    s = re.sub(r"[\W_]+", "", s or "")
+    for a, b in ALIASES.items(): s = s.replace(a, b)
+    return s
 def http_json(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "lads-calendar/1.0"}), timeout=30) as r:
         return json.load(r)
@@ -140,7 +146,7 @@ def find_pending(pools, videos, today):
     added = 0
     for v in videos:
         t = v["title"]
-        if excluded(t) or is_story(t) or not re.search(r"PV公開|即將開啟", t) or not re.search(r"五星|思念|許願|生日", t): continue
+        if excluded(t) or is_story(t) or not re.search(r"PV公開|即將開啟", t) or not CARD_TITLE.search(t): continue
         pt = parse_title(t); per = parse_period(v["desc"], v["published"])
         if not pt or not per: continue
         chars, name = pt; s, e, est = per
@@ -233,6 +239,9 @@ def main():
             print("抓取失敗：", ex); sys.exit(1)
     if not videos: print("沒有取得任何影片，未變更。"); sys.exit(1)
     data = json.load(open(a.pools, encoding="utf-8")); pools = data["pools"]
+    renamed = 0
+    for p in pools:
+        if p["name"] in NAME_FIX: p["name"] = NAME_FIX[p["name"]]; renamed += 1
     snap = lambda x: json.dumps({k: v for k, v in x.items() if k != "updated"}, ensure_ascii=False, sort_keys=True)
     before = snap(data)
     linked = match_existing(pools, videos); new = find_pending(pools, videos, today)
@@ -243,6 +252,7 @@ def main():
     if changed:
         data["updated"] = today.isoformat()
         json.dump(data, open(a.pools, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if renamed: print(f"[修正] 池名統一成台服寫法：{renamed} 筆")
     print(f"影片 {len(videos)} 支；本次新連結 {linked}；新增待確認池 {new}；新增劇情活動 {story}；其他 PV 共 {npv} 支；{'已更新' if changed else '無變更'} pools.json")
     # ---- 診斷資訊（出問題時把下面幾行貼給我）----
     real = [p for p in pools if not p.get("pred")]
