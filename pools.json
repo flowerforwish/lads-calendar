@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-30",
+ "updated": "2026-12-02",
  "pools": [
   {
    "name": "綿綿長夢",
@@ -1950,6 +1950,22 @@
    "date": "2026-10-18",
    "time": "11:00",
    "url": "https://www.youtube.com/watch?v=R83LiHBqblg",
+   "cat": "其他"
+  },
+  {
+   "id": "yt-2u5YJKFEphM",
+   "title": "日卡3.0全新印象PV企劃——沈星回·靈輝之王篇「四時之序曲」，今日正式上線！",
+   "date": "2026-12-01",
+   "time": "12:01",
+   "url": "https://www.youtube.com/watch?v=2u5YJKFEphM",
+   "cat": "版本"
+  },
+  {
+   "id": "yt-jK4kmHZSwQ0",
+   "title": "日卡3.0全新印象PV企劃——沈星回·靈輝之王篇「四時之序曲」，主題曲演奏實錄公開",
+   "date": "2026-12-01",
+   "time": "12:34",
+   "url": "https://www.youtube.com/watch?v=jK4kmHZSwQ0",
    "cat": "其他"
   }
  ],
