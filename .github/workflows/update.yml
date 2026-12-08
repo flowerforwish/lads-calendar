@@ -1,12 +1,12 @@
 name: Update PV links
 on:
   schedule:
-    - cron: "33 3 * * *"
-    - cron: "35 4 * * *"
-    - cron: "37 10 * * *"
-    - cron: "20 12 * * *"
+    - cron: "33 3 * * *"       # 台灣 11:33
+    - cron: "35 4 * * *"       # 台灣 12:35
+    - cron: "37 10 * * *"      # 台灣 18:37
+    - cron: "20 12 * * *"      # 台灣 20:20
   workflow_dispatch:                # 可在 Actions 頁面或網頁管理模式的「⚡ 立即檢查新 PV」手動觸發
-permissions:  
+permissions:
   contents: write
 concurrency:
   group: update-pv
@@ -20,26 +20,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # 1) YouTube：PV 連結、台服影片日期、新卡池
       - name: Fetch YouTube and update pools.json
         run: python scripts/update_pv.py
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
 
-      - name: Rule-based predictions (只改 pred 項目；失敗不影響其他步驟)
-        continue-on-error: true
-        run: python scripts/predict.py
-
-      - name: Commit pools.json if changed
-        run: |
-          if ! git diff --quiet pools.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add pools.json
-            git commit -m "auto: update pools.json"
-            git push || { git pull --rebase && git push; }
-          fi
-
-      - name: Weibo announcements (唯讀；失敗不影響 YouTube 更新)
+      # 2) 微博：更新公告區塊；並把「微博先公布、YouTube 還沒上架」的新卡池補進 pools.json（待確認）
+      #    放在預測之前，預測才會看得到新補的池；失敗不影響其他步驟
+      - name: Weibo announcements
         if: always()
         continue-on-error: true
         run: |
@@ -48,14 +37,22 @@ jobs:
         env:
           WEIBO_COOKIE: ${{ secrets.WEIBO_COOKIE }}
 
-      - name: Commit weibo.json if changed
+      # 3) 預測：只改 pred 項目；真實池一出現，對應的預測就自動退場
+      - name: Rule-based predictions
+        if: always()
+        continue-on-error: true
+        run: python scripts/predict.py
+
+      # 4) 一次提交 pools.json 與 weibo.json
+      - name: Commit pools.json and weibo.json if changed
         if: always()
         run: |
-          if [ -n "$(git status --porcelain weibo.json)" ]; then
+          if [ -n "$(git status --porcelain pools.json weibo.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add weibo.json
-            git commit -m "auto: update weibo.json"
+            git add pools.json
+            if [ -f weibo.json ]; then git add weibo.json; fi
+            git commit -m "auto: update pools.json / weibo.json"
             git push || { git pull --rebase && git push; }
           fi
 
