@@ -3,6 +3,8 @@
 自動更新 pools.json（台服官方 YouTube 頻道 @LoveandDeepSpace_tw）：
   1) 把 PV 影片連結（pvUrl）填入對應卡池，並以 YouTube 發布日期／時間作為台服 PV 首播時間
   2) 發現清單裡沒有的新卡池公告 -> 以 pending=true 加入（網頁標「待確認」，請人工核對）
+  3) 【v4】微博先公布、已由 weibo_check.py 補進來的池（src=weibo）：YouTube 影片出現後補上連結，
+     活動期間以台服影片說明欄為準；影片說明欄判斷出的類型和該池相符，就移除「待確認」。
 資料來源：有環境變數 YT_API_KEY 就用 YouTube Data API，沒有就退回頻道 RSS。
 用法：python scripts/update_pv.py [--mock videos.json] [--pools pools.json] [--today YYYY-MM-DD]
 """
@@ -15,17 +17,19 @@ TW = timezone(timedelta(hours=8))
 WINDOW_BEFORE, WINDOW_AFTER = 14, 2             # PV 發布日需落在 開池日-14 ~ 開池日+2
 PENDING_LOOKBACK = 14
 EXCLUDE = ("BGM", "小劇場", "概念PV", "印象PV", "聯動", "基準測試", "直播", "前瞻", "科普", "公益", "Shorts")
-
-ALIASES = {"飼育官": "飼養官"}                     # 台服官方寫「飼育官」，簡中轉繁體會變成「飼養官」；比對時視為同一個
+ALIASES = {"飼育官": "飼養官", "啓": "啟", "迴": "回"}   # 台服「飼育官」= 簡中轉繁體的「飼養官」；微博常見異體字 啓／迴
 NAME_FIX = {"遵命，飼養官": "遵命，飼育官"}         # 池名統一成台服官方寫法（每次執行都會檢查）
 CARD_TITLE = re.compile(r"五星|思念|許願|生日|系列活動|卡池")
+
 def norm(s):
     s = re.sub(r"[\W_]+", "", s or "")
     for a, b in ALIASES.items(): s = s.replace(a, b)
     return s
+
 def http_json(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "lads-calendar/1.0"}), timeout=30) as r:
         return json.load(r)
+
 def parse_ts(s): return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(TW)
 
 def fetch_api(key, pages=12):
@@ -72,6 +76,28 @@ def add_urls(p, vids):
     if len(urls) > 1: p["pvUrls"] = urls
     return old != (p.get("pvUrl"), p.get("pvUrls"))
 
+def confirm_from_youtube(p, vids):
+    """微博先公布的池（src=weibo）等到台服 YouTube 影片出現：
+       - 活動期間以影片說明欄為準（台服與大陸服不同時，保留大陸服日期在 cnStart／cnEnd）
+       - 影片說明欄判斷出的類型和該池相符 -> 移除『待確認』（兩個官方來源互相印證）"""
+    if p.get("src") != "weibo": return False
+    vids = sorted(vids, key=lambda v: v["published"])
+    per, vsel = None, vids[0]
+    for v in vids:
+        r = parse_period(v["desc"], v["published"])
+        if r and not r[2]: per, vsel = r, v; break
+    if per:
+        ys, ye = per[0].isoformat(), per[1].isoformat()
+        if (ys, ye) != (p["start"], p["end"]):
+            p["cnStart"], p["cnEnd"] = p["start"], p["end"]
+            p["start"], p["end"] = ys, ye
+    p["src"] = "weibo+youtube"
+    if per and guess_kind(vsel["title"], vsel["desc"]) == p["kind"]:
+        p.pop("pending", None); p.pop("note", None)
+    else:
+        p["note"] = "已找到台服 YouTube 影片；類型或角色仍是依公告文字推測，請核對。"
+    return True
+
 def match_existing(pools, videos):
     n = 0
     for p in pools:
@@ -92,6 +118,7 @@ def match_existing(pools, videos):
             if p.get("pvSource") != "youtube" and p.get("pv"):
                 p["pvCn"], p["pvCnTime"] = p.get("pv"), p.get("pvTime")
             p["pv"] = first["published"].date().isoformat(); p["pvTime"] = first["published"].strftime("%H:%M"); p["pvSource"] = "youtube"
+        confirm_from_youtube(p, c)
         n += 1
     return n
 
@@ -157,6 +184,7 @@ def find_pending(pools, videos, today):
                     and (p["kind"] == kind or (chars and chars in p.get("chars", "")))), None)
         if dup:
             add_urls(dup, [v])
+            confirm_from_youtube(dup, [v])
             continue
         if (today - s).days > PENDING_LOOKBACK: continue
         if any(p.get("pvUrl") == url for p in pools): continue
@@ -166,7 +194,6 @@ def find_pending(pools, videos, today):
                           pvUrl=url, id=f"{s.isoformat()}-yt{v['id']}", **({"endEstimated": True} if est else {})))
         added += 1
     return added
-
 
 # ================= 劇情活動（主線／分線／免費五星） =================
 def story_title(t): return bool(re.search(r"主線|分線|篇章", t))
@@ -260,6 +287,8 @@ def main():
     vs = sorted(videos, key=lambda v: v["published"], reverse=True)
     print(f"[診斷] 非預測池 {len(real)} 個，其中已有影片連結 {len(have)} 個；劇情活動 {sum(1 for p in real if p.get('kind')=='劇情')} 個")
     print(f"[診斷] 影片涵蓋 {vs[-1]['published']:%Y-%m-%d} ~ {vs[0]['published']:%Y-%m-%d}")
+    wb_only = [p for p in real if p.get("src") == "weibo" and not p.get("pvUrl")]
+    if wb_only: print("[診斷] 微博先公布、YouTube 尚未出現影片的池：" + "、".join(f"{p['name']}({p['start'][5:]})" for p in wb_only))
     miss = [p for p in real if not p.get("pvUrl") and 0 <= (today - d(p["start"])).days <= 60 or
             (not p.get("pvUrl") and 0 <= (d(p["start"]) - today).days <= 14)]
     print("[診斷] 近期無連結的池：" + ("、".join(f"{p['name']}({p['start'][5:]})" for p in miss) or "無"))

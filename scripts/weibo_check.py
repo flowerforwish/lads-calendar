@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 """
-微博官號模組 v3（多來源備援；唯讀核對 + 產生月曆「微博公告」區塊用的 weibo.json）
+微博官號模組 v4（多來源備援；產生月曆「微博公告」區塊用的 weibo.json；並把「微博先公布、台服 YouTube 還沒上架」的卡池補進 pools.json）
 來源依序嘗試，取得第一個有貼文的就停：
-  A  m.weibo.cn 手機版介面（匿名）
-  B  先「暖機」取得 Cookie 再呼叫同一個介面（有些匿名請求被放行要先有 Cookie）
-  C  新浪新聞的官方微博鏡像頁 https://www.sina.cn/media/7484247626（HTML，解析『日期 時間 來自』格式）
+  主來源  新浪新聞的官方微博鏡像頁 https://www.sina.cn/media/7484247626（HTML，解析『日期 時間 來自』格式）
+  備援1   m.weibo.cn 手機版介面（匿名）
+  備援2   先「暖機」取得 Cookie 再呼叫同一個介面
 每個來源的結果（含回傳內容前 160 字）都會印在 log 與 Job Summary，方便判斷是被擋、空回應還是格式變了。
 被擋或失敗時不會讓排程變紅，且保留上次取得的公告。
+
+【v4 新增】微博先公布的新卡池 -> pools.json
+  官方常在 11:00 同步發微博與 YouTube，但 YouTube 影片偶爾晚幾十分鐘才上架。
+  標題是「…五星思念…即將開啟」、內文有完整『X月X日~Y月Y日』活動期間的貼文，如果 pools.json 裡找不到對應的池，
+  就先補一筆 pending=true、src="weibo" 的池（網頁會標「待確認」）；之後 update_pv.py 找到台服 YouTube 影片時，
+  會自動補上影片連結，日期以台服為準，類型相符就移除「待確認」。
+  只處理：新月卡／新日卡／新混池／三者的復刻；不處理生日池、簽到、周邊、返利等活動。每次最多新增 3 筆。
+  微博是大陸服公告，台服日期可能不同，所以這筆資料永遠只是「暫時」的。
 
 用法：python scripts/weibo_check.py [--pools pools.json] [--feed weibo.json] [--uid 7484247626] [--pages 2] [--mock FILE] [--mock-html FILE] [--today YYYY-MM-DD]
 環境變數：WEIBO_COOKIE（選填）、WEIBO_BASE / SINA_BASE（測試用）、GITHUB_STEP_SUMMARY（Actions 自動提供）
@@ -50,8 +58,14 @@ def s2t(t):
         except Exception: pass
     return (t or "").translate(TBL)
 
+# 微博鏡像常見的異體字（開啓／沈星迴…）；pools.json 用的是 開啟／沈星回
+VARIANTS = {"啓": "啟", "迴": "回", "爲": "為", "裏": "裡"}
+def fixvar(t):
+    for a, b in VARIANTS.items(): t = t.replace(a, b)
+    return t
+
 def norm(s):
-    t = re.sub(r"[\W_]+", "", s2t(s or ""))
+    t = re.sub(r"[\W_]+", "", fixvar(s2t(s or "")))
     return t.replace("飼育官", "飼養官")          # 台服寫「飼育官」、簡中轉繁體是「飼養官」，視為同一個
 
 # ---------- 活動時間解析 ----------
@@ -121,7 +135,7 @@ def uniq_pairs(urls):
     return out
 
 def mark_images(html):
-    """把貼文圖片的 <img> 換成不可見記號（\x01IMG:網址\x02），其餘 <img>（頭像、表情、圖示）直接丟掉。"""
+    """把貼文圖片的 <img> 換成不可見記號（\\x01IMG:網址\\x02），其餘 <img>（頭像、表情、圖示）直接丟掉。"""
     def one(m):
         tag = m.group(0)
         at = {k.lower(): (a or b) for k, a, b in ATTR.findall(tag)}
@@ -214,7 +228,7 @@ def fetch_api(name, base, uid, pages, cookie, warm, mock_body=None):
     print(f"[{name}] 判定：{r.verdict}（{r.why}）；貼文 {len(r.posts)} 則")
     return r
 
-# ---------- 來源 C：新浪新聞鏡像（HTML，解析『YYYY-MM-DD HH:MM 來自』） ----------
+# ---------- 主來源：新浪新聞鏡像（HTML，解析『YYYY-MM-DD HH:MM 來自』） ----------
 SINA_SPLIT = re.compile(r"(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2})\s*来自\s*[^\s#]{0,12}")
 TAIL_NUMS = re.compile(r"(?:\s+[\d.]+万?){2,}\s*$")
 
@@ -302,11 +316,104 @@ def save_feed(path, posts, verdict, why, uid, source):
     json.dump(new, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     return True
 
+# ---------- 微博先公布的新卡池 -> 補進 pools.json ----------
+CHAR_LIST = ("沈星回", "黎深", "祁煜", "秦徹", "夏以晝")
+QUOTE = re.compile(r"「([^」]{1,24})」")
+SEP = r"[·‧・]"
+# 標題段（到「即將開啟」為止）出現這些字，就不是卡池本身（養成返利、簽到、周邊、徵集…）
+BAD_TITLE = re.compile(r"養成|返利|累計|累抽|福利|周邊|服飾|禮包|簽到|問卷|徵集|抽獎|免費|喵嗚|充值|上架|情侶|密約|聯動|預告")
+NAME_FIX = {"飼養官": "飼育官"}              # 台服寫法
+PROMOTE_MAX = 3
+
+def fix_name(n):
+    n = fixvar((n or "").strip())
+    for a, b in NAME_FIX.items(): n = n.replace(a, b)
+    return n
+
+def pool_from_post(q, today):
+    """從一則微博判斷它是不是『某個五星卡池即將開啟』。回傳 {name, kind, rerun, chars, start, end} 或 None。"""
+    text = q["text"]
+    m = re.search(r"即將開[啟啓]", text)
+    if not m: return None
+    prefix = text[:m.end()]
+    if "五星思念" not in prefix or "生日" in prefix or BAD_TITLE.search(prefix): return None
+    pub = q["created"].date() if q.get("created") else today
+    pick = None
+    for s, e in periods(text, pub):
+        if e is None or not (5 <= (e - s).days <= 25): continue                       # 要有開始與結束，長度像卡池
+        if s < today - timedelta(days=1) or not (-1 <= (s - pub).days <= 21): continue  # 只處理「快開／剛開」的
+        pick = (s, e); break
+    if not pick: return None
+    pq = QUOTE.findall(prefix)
+    if not pq: return None
+    name = fix_name(re.split(SEP, pq[0], maxsplit=1)[-1])
+    if not name: return None
+    chars_found = []
+    for qq in QUOTE.findall(text):
+        if re.search(SEP, qq):
+            c = fixvar(re.split(SEP, qq, maxsplit=1)[0].strip())
+            if c in CHAR_LIST and c not in chars_found: chars_found.append(c)
+    rerun = "復刻" in text
+    if "日冕" in text: kind, chars = "日卡", (chars_found[0] if chars_found else "")
+    elif re.search(r"獵人可從|任選|系列五星|選\s*[3三]\s*張", text) or len(chars_found) >= 2: kind, chars = "混池", ""
+    elif len(chars_found) == 1: kind, chars = "月卡", chars_found[0]
+    else: return None                                                                  # 判斷不出類型就不亂加，留給人工
+    return dict(name=name, kind=kind, rerun=rerun, chars=chars, start=pick[0].isoformat(), end=pick[1].isoformat())
+
+def find_existing(pools, info):
+    """pools.json 裡是不是已經有這一檔（真實池；預測不算，會被真實池取代）。"""
+    s = date.fromisoformat(info["start"])
+    for p in pools:
+        if p.get("pred") or p["kind"] not in ("混池", "月卡", "日卡", "自選"): continue
+        if bool(p.get("rerun")) != info["rerun"]: continue
+        gap = abs((date.fromisoformat(p["start"]) - s).days)
+        if (norm(p["name"]) == norm(info["name"]) and gap <= 10) or (gap <= 3 and p["kind"] == info["kind"]): return p
+    return None
+
+def promote(path, posts, today):
+    """把微博先公布、pools.json 還沒有的卡池補進去（pending、src=weibo）。回傳 (新增的池, 說明)。"""
+    added, notes = [], []
+    if not os.path.exists(path): return added, notes
+    data = json.load(open(path, encoding="utf-8")); pools = data.get("pools", [])
+    cands = {}
+    for q in sorted(posts, key=lambda x: (x.get("created") or datetime(2000, 1, 1, tzinfo=TW))):
+        info = pool_from_post(q, today)
+        if not info: continue
+        key = (norm(info["name"]), info["rerun"], info["start"])
+        if key not in cands: cands[key] = (q, info)                                     # 同一檔有好幾則公告：取最早那則
+    for key, (q, info) in cands.items():
+        if find_existing(pools, info): continue
+        label = f"{info['name']}（{'復刻' if info['rerun'] else '新'}{info['kind']}）{info['start']}～{info['end']}"
+        if len(added) >= PROMOTE_MAX:
+            notes.append(f"{label}：本次新增已達上限 {PROMOTE_MAX} 筆，留待下次"); continue
+        pub = q.get("created") or datetime.now(TW)
+        entry = dict(name=info["name"], kind=info["kind"], rerun=info["rerun"], chars=info["chars"], start=info["start"], end=info["end"],
+                     pv=pub.date().isoformat(), pvTime=pub.strftime("%H:%M"), pred=False, pending=True, src="weibo", pvSource="weibo",
+                     srcUrl=q.get("url", ""), id=f"{info['start']}-wb{(q.get('id') or '')[1:9]}",
+                     note=f"來源：大陸服官方微博 {pub:%m/%d %H:%M} 公告。台服 YouTube 尚未出現對應影片，日期以台服為準；類型與角色是依公告文字推測，請核對。")
+        pools.append(entry); added.append(entry)
+    if added:
+        pools.sort(key=lambda p: (p["start"], bool(p.get("rerun")), p["name"]))
+        data["pools"] = pools; data["updated"] = today.isoformat()
+        json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    return added, notes
+
+def find_unconfirmed(path, today):
+    """微博先公布、但 YouTube 還沒證實的池（給 Summary 提醒用）。"""
+    if not os.path.exists(path): return []
+    pools = json.load(open(path, encoding="utf-8")).get("pools", [])
+    out = []
+    for p in pools:
+        if p.get("src") != "weibo" or p.get("pvUrl"): continue
+        d = date.fromisoformat(p["start"])
+        if today - timedelta(days=14) <= d <= today + timedelta(days=30): out.append(p)
+    return out
+
 # ---------- 與 pools.json 核對（只寫入 Job Summary） ----------
 def same_pool(p, text):
     if norm(p["name"]) and norm(p["name"]) in norm(text): return True
     ch = p.get("chars") or ""
-    if ch and "／" not in ch and ch in text:
+    if ch and "／" not in ch and ch in fixvar(text):
         is_re = ("復刻" in text) or ("往期" in text)
         if bool(p.get("rerun")) == is_re and (p["kind"] != "生日" or "生日" in text): return True
     if p["kind"] == "混池" and re.search(r"任選\s*[3三]|選\s*[3三]\s*張|混池", text) and bool(p.get("rerun")) == ("復刻" in text): return True
@@ -347,14 +454,24 @@ def crosscheck(pools, posts, today):
 
 ICON = {"confirmed": "✅ 一致", "date_diff": "⚠️ 日期不同", "start_only": "ℹ️ 微博只寫開始日", "no_post": "— 微博沒找到"}
 
-def summary_md(results, used, nposts, items, unmatched, newest_txt="—", img_txt=""):
+def summary_md(results, used, nposts, items, unmatched, newest_txt="—", img_txt="", added=None, pnotes=None, unconfirmed=None):
     L = ["## 微博官號核對", "", "### 各來源嘗試結果", "", "| 來源 | 結果 | 說明 |", "|---|---|---|"]
     if len(results) == 1 and results[0].verdict == "OK": L.append("| （備援 1、2 未使用：主來源已成功，沒有額外請求微博） | | |")
     for r in results: L.append(f"| {r.name} | **{r.verdict}** | {r.why or '—'}{('；' + r.hint) if r.hint else ''} |")
     L += ["", f"- 本次採用：**{used or '無（全部失敗）'}**；取得貼文 {nposts} 則；最新一則發布於 {newest_txt}；{img_txt}",
-          "- ⚠️ 微博是**大陸服**公告，台服日期可能不同；本表只做交叉核對，不會自動改日曆。", ""]
+          "- ⚠️ 微博是**大陸服**公告，台服日期可能不同；核對表只做交叉核對。", ""]
     if not used:
         return "\n".join(L + ["本次沒有取得微博資料，因此沒有核對。YouTube 更新不受影響。", ""])
+    if added:
+        L += ["### 🆕 微博先公布、已補進 pools.json 的卡池（待確認）", "", "| 池 | 類型 | 期間 | 公告時間 |", "|---|---|---|---|"]
+        for e in added: L.append(f"| {e['name']} | {'復刻' if e['rerun'] else '新'}{e['kind']}{('・' + e['chars']) if e['chars'] else ''} | {e['start']}～{e['end']} | {e['pv']} {e['pvTime']} |")
+        L += ["", "台服 YouTube 影片出現後，下一次排程會自動補上連結、改用台服日期，類型相符就移除「待確認」。", ""]
+    for n in (pnotes or []): L.append(f"- {n}")
+    if unconfirmed:
+        L += ["### ⏳ 微博先公布、YouTube 還沒證實的池", ""]
+        for p in unconfirmed:
+            L.append(f"- {p['name']}（{p['start']}～{p['end']}）" + ("　⚠️ 已過開池日仍沒有 YouTube 影片，請確認台服有沒有這檔" if date.fromisoformat(p['start']) < date.today() - timedelta(days=3) else ""))
+        L.append("")
     L += ["### 日曆上的池 vs 微博", "", "| 池 | 日曆 | 微博 | 結果 |", "|---|---|---|---|"]
     for r in items:
         wb = f"[{r['wb']}]({r['url']})" if r["url"] else (r["wb"] or "—")
@@ -398,21 +515,32 @@ def main():
     n_img = sum(1 for q in posts if q.get("imgs")); n_pic = sum(len(q.get("imgs") or []) for q in posts)
     print(f"[圖片] 含圖貼文 {n_img} 則、圖片 {n_pic} 張")
     print(f"[微博] 貼文 {len(posts)} 則；最新一則 {newest_txt}；採用來源：{used or '無'}")
-    items, unmatched = [], []
-    if used and os.path.exists(a.pools):
-        pools = json.load(open(a.pools, encoding="utf-8")).get("pools", [])
-        items, unmatched = crosscheck(pools, posts, today)
-        for r in items: print(f"[核對] {('↻' if r['rerun'] else '')}{r['name']} | 日曆 {r['cal']} | 微博 {r['wb'] or '-'} | {ICON[r['status']]}")
-        for u in unmatched: print(f"[新活動?] {u['period']} | {u['post_time']} | {u['text']}")
+    items, unmatched, added, pnotes, unconfirmed = [], [], [], [], []
+    if used:
+        try:
+            added, pnotes = promote(a.pools, posts, today)                     # 先補池，再核對（核對時就看得到新增的池）
+        except Exception as ex:
+            pnotes = [f"補池失敗（不影響公告）：{type(ex).__name__}: {ex}"]
+        for e in added: print(f"[新增池] 微博先公布：{e['name']}（{'復刻' if e['rerun'] else '新'}{e['kind']}{('・' + e['chars']) if e['chars'] else ''}）{e['start']}～{e['end']}")
+        for n in pnotes: print(f"[微博補池] {n}")
+        if not added and not pnotes: print("[微博補池] 沒有需要新增的池")
+        if os.path.exists(a.pools):
+            pools = json.load(open(a.pools, encoding="utf-8")).get("pools", [])
+            items, unmatched = crosscheck(pools, posts, today)
+            unconfirmed = find_unconfirmed(a.pools, today)
+            for r in items: print(f"[核對] {('↻' if r['rerun'] else '')}{r['name']} | 日曆 {r['cal']} | 微博 {r['wb'] or '-'} | {ICON[r['status']]}")
+            for u in unmatched: print(f"[新活動?] {u['period']} | {u['post_time']} | {u['text']}")
+            for p in unconfirmed: print(f"[待證實] {p['name']}（{p['start']}～{p['end']}）微博先公布，YouTube 尚無影片")
     wrote = save_feed(a.feed, posts, verdict, why, a.uid, used)
     print(f"[公告] {a.feed}：{'已更新' if wrote else '無變更'}")
-    md = summary_md(results, used, len(posts), items, unmatched, newest_txt, f"含圖貼文 {n_img} 則、圖片 {n_pic} 張")
+    md = summary_md(results, used, len(posts), items, unmatched, newest_txt, f"含圖貼文 {n_img} 則、圖片 {n_pic} 張", added, pnotes, unconfirmed)
     sp = os.environ.get("GITHUB_STEP_SUMMARY")
     if sp:
         with open(sp, "a", encoding="utf-8") as f: f.write(md)
     json.dump(dict(checked=datetime.now(TW).isoformat(timespec="seconds"), used=used, verdict=verdict,
                    sources=[dict(name=r.name, verdict=r.verdict, why=r.why) for r in results], posts=len(posts),
-                   items=items, unmatched=unmatched, with_images=n_img, images=n_pic), open("weibo_report.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+                   added=[e["name"] for e in added], items=items, unmatched=unmatched, with_images=n_img, images=n_pic),
+              open("weibo_report.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"[結論] {verdict}（{used or '無來源可用'}）")
 
 if __name__ == "__main__":
