@@ -1712,14 +1712,15 @@
    "start": "2026-12-10",
    "end": "2026-12-17",
    "pv": "2026-12-08",
-   "pvTime": "11:00",
+   "pvTime": "14:56",
    "pred": false,
-   "pending": true,
-   "src": "weibo",
-   "pvSource": "weibo",
+   "src": "weibo+youtube",
+   "pvSource": "youtube",
    "srcUrl": "https://weibo.com/u/7484247626",
    "id": "2026-12-10-wb0215a35e",
-   "note": "來源：大陸服官方微博 12/08 11:00 公告。台服 YouTube 尚未出現對應影片，日期以台服為準；類型與角色是依公告文字推測，請核對。"
+   "pvUrl": "https://www.youtube.com/watch?v=WweS-gi6wOI",
+   "pvCn": "2026-12-08",
+   "pvCnTime": "11:00"
   },
   {
    "name": "新月卡",
