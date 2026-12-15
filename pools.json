@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-09",
+ "updated": "2026-12-15",
  "pools": [
   {
    "name": "綿綿長夢",
@@ -1721,6 +1721,21 @@
    "pvUrl": "https://www.youtube.com/watch?v=WweS-gi6wOI",
    "pvCn": "2026-12-08",
    "pvCnTime": "11:00"
+  },
+  {
+   "name": "寂夜花述",
+   "kind": "劇情",
+   "rerun": false,
+   "chars": "秦徹",
+   "start": "2026-12-18",
+   "end": "2027-01-02",
+   "pv": "2026-12-15",
+   "pvTime": "11:01",
+   "pred": false,
+   "pending": true,
+   "pvSource": "youtube",
+   "pvUrl": "https://www.youtube.com/watch?v=ntcCexVb3Z4",
+   "id": "2026-12-18-ytntcCexVb3Z4"
   },
   {
    "name": "新月卡",
