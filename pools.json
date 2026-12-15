@@ -1735,7 +1735,11 @@
    "pending": true,
    "pvSource": "youtube",
    "pvUrl": "https://www.youtube.com/watch?v=ntcCexVb3Z4",
-   "id": "2026-12-18-ytntcCexVb3Z4"
+   "id": "2026-12-18-ytntcCexVb3Z4",
+   "pvUrls": [
+    "https://www.youtube.com/watch?v=ntcCexVb3Z4",
+    "https://www.youtube.com/watch?v=X8HpGcOeVTs"
+   ]
   },
   {
    "name": "新月卡",
