@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-15",
+ "updated": "2026-12-16",
  "pools": [
   {
    "name": "綿綿長夢",
@@ -1758,6 +1758,21 @@
    "predTo": "2026-12-21",
    "note": "預測｜把握度中低（0.38）｜去年同日（±3 天）有同類新池；但最近 3 檔新池只有 1 檔和去年同日對得上（這段時間沒有在照去年排）｜月卡取最久沒當月卡的角色（近 8 次命中 6 次）｜非官方排期",
    "id": "pred-2026-12-18-n-月卡"
+  },
+  {
+   "name": "萬鬼行絕",
+   "kind": "日卡",
+   "rerun": true,
+   "chars": "夏以晝",
+   "start": "2026-12-18",
+   "end": "2026-12-25",
+   "pv": "2026-12-16",
+   "pvTime": "11:03",
+   "pred": false,
+   "pending": true,
+   "pvSource": "youtube",
+   "pvUrl": "https://www.youtube.com/watch?v=q83v_CHvgPA",
+   "id": "2026-12-18-ytq83v_CHvgPA"
   },
   {
    "name": "三週年混池",
