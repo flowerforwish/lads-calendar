@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-19",
+ "updated": "2026-12-23",
  "pools": [
   {
    "name": "綿綿長夢",
@@ -2010,7 +2010,7 @@
    "type": "announce",
    "pred": true,
    "date": "2026-12-23",
-   "dateFrom": "2026-12-22",
+   "dateFrom": "2026-12-23",
    "dateTo": "2026-12-24",
    "time": null,
    "conf": "中低",
